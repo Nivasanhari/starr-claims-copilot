@@ -1,0 +1,209 @@
+
+NON_PAYABLE = [
+    "admission kit",
+    "toiletries",
+    "attendant charges",
+    "documentation charges",
+    "gloves",
+    "diet charges for attendant",
+    "telephone charges",
+    "cosmetic charges"
+]
+
+PROPORTIONAL_ITEMS = [
+    "room rent",
+    "nursing charges",
+    "doctor visit charges",
+    "surgeon fees",
+    "anaesthetist fees",
+    "ot charges"
+]
+
+
+def get_copay_rate(policy, age):
+
+    policy = policy.lower().strip()
+
+    if policy == "starr smart health":
+        return 0.1 if age >= 61 else 0.0
+
+    elif policy == "starr family floater":
+        return 0.0
+
+    elif policy == "starr senior care":
+        return 0.2
+
+    else:
+        raise ValueError("Unknown policy")
+
+
+def get_room_limit(policy, sum_insured, is_icu=False):
+
+    policy = policy.lower().strip()
+
+    if policy == "starr smart health":
+        return sum_insured * (0.02 if is_icu else 0.01)
+
+    elif policy == "starr family floater":
+        return 12000 if is_icu else 6000
+
+    elif policy == "starr senior care":
+        return 10000 if is_icu else 5000
+
+    else:
+        raise ValueError("Unknown policy")
+
+
+def calculate_room_ratio(actual_room_rent, room_limit):
+
+    if actual_room_rent <= 0:
+        raise ValueError("Room rent must be positive")
+
+    if room_limit <= 0:
+        raise ValueError("Room limit must be positive")
+
+    return min(1.0, room_limit / actual_room_rent)
+
+
+def calculate_payable(items):
+
+    total_billed = 0
+    total_deductions = 0
+    excluded_items = []
+
+    for item in items:
+
+        name = item["name"].lower().strip()
+        amount = item["amount"]
+
+        total_billed += amount
+
+        if name in NON_PAYABLE:
+            total_deductions += amount
+            excluded_items.append(item)
+
+    return {
+        "total_billed": total_billed,
+        "total_deductions": total_deductions,
+        "payable_amount": total_billed - total_deductions,
+        "excluded_items": excluded_items
+    }
+
+
+def apply_proportional_deduction(items, ratio):
+
+    updated_items = []
+
+    for item in items:
+
+        name = item["name"].lower().strip()
+        amount = item["amount"]
+
+        if name in NON_PAYABLE:
+            eligible = 0
+            reason = "Non-payable item - Clause 5.1"
+
+        elif name in PROPORTIONAL_ITEMS and ratio < 1:
+            eligible = round(amount * ratio, 2)
+            reason = "Proportional deduction - Clause 4.2"
+
+        else:
+            eligible = amount
+            reason = "No deduction under applied rules"
+
+        updated_items.append({
+            "name": item["name"],
+            "original_amount": amount,
+            "eligible_amount": eligible,
+            "deduction": round(amount - eligible, 2),
+            "reason": reason
+        })
+
+    return updated_items
+
+
+def adjudicate_claim(
+    items,
+    policy,
+    age,
+    sum_insured,
+    actual_room_rent,
+    is_icu=False
+):
+
+    if not items:
+        raise ValueError("No billing items available")
+
+    if any(item["amount"] < 0 for item in items):
+        raise ValueError("Invalid negative billing amount")
+
+    room_limit = get_room_limit(
+        policy, sum_insured, is_icu
+    )
+
+    ratio = calculate_room_ratio(
+        actual_room_rent, room_limit
+    )
+
+    line_items = apply_proportional_deduction(
+        items, ratio
+    )
+
+    total_billed = sum(
+        item["original_amount"] for item in line_items
+    )
+
+    eligible_amount = sum(
+        item["eligible_amount"] for item in line_items
+    )
+
+    copay_rate = get_copay_rate(policy, age)
+
+    copay_amount = round(
+        eligible_amount * copay_rate, 2
+    )
+
+    payable_amount = round(
+        eligible_amount - copay_amount, 2
+    )
+
+    return {
+        "policy": policy,
+        "total_billed": round(total_billed, 2),
+        "room_limit": room_limit,
+        "room_ratio": ratio,
+        "eligible_amount": round(eligible_amount, 2),
+        "copay_rate": copay_rate,
+        "copay_amount": copay_amount,
+        "total_deductions": round(
+            total_billed - payable_amount, 2
+        ),
+        "payable_amount": payable_amount,
+        "line_items": line_items
+    }
+
+
+if __name__ == "__main__":
+
+    import json
+
+    from app.ocr import extract_text
+    from app.billing import extract_line_items
+
+    text = extract_text(
+        "data/claims/CLM001/scan_01.pdf"
+    )
+
+    items = extract_line_items(text)
+
+    # Known policy details for the CLM001 test
+    result = adjudicate_claim(
+        items=items,
+        policy="Starr Smart Health",
+        age=52,
+        sum_insured=500000,
+        actual_room_rent=5000,
+        is_icu=False
+    )
+
+    print(json.dumps(result, indent=4))
