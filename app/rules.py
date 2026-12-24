@@ -1,4 +1,8 @@
-
+from app.policy_version import (
+    get_rule_version,
+    get_claim_type,
+    get_versioned_copay
+)
 NON_PAYABLE = [
     "admission kit",
     "toiletries",
@@ -122,28 +126,49 @@ def apply_proportional_deduction(items, ratio):
     return updated_items
 
 
+
 def adjudicate_claim(
     items,
     policy,
     age,
     sum_insured,
     actual_room_rent,
-    is_icu=False
+    is_icu=False,
+    *,
+    admission_date,
+    discharge_date,
+    discharge_summary="",
+    network=None
 ):
 
     if not items:
         raise ValueError("No billing items available")
 
     if any(item["amount"] < 0 for item in items):
-        raise ValueError("Invalid negative billing amount")
+        raise ValueError("Invalid billing amount")
 
-    room_limit = get_room_limit(
-        policy, sum_insured, is_icu
+    version = get_rule_version(admission_date)
+
+    claim_type = get_claim_type(
+        admission_date,
+        discharge_date,
+        discharge_summary
     )
 
-    ratio = calculate_room_ratio(
-        actual_room_rent, room_limit
-    )
+    if claim_type == "daycare":
+
+        room_limit = None
+        ratio = 1.0
+
+    else:
+
+        room_limit = get_room_limit(
+            policy, sum_insured, is_icu
+        )
+
+        ratio = calculate_room_ratio(
+            actual_room_rent, room_limit
+        )
 
     line_items = apply_proportional_deduction(
         items, ratio
@@ -157,7 +182,13 @@ def adjudicate_claim(
         item["eligible_amount"] for item in line_items
     )
 
-    copay_rate = get_copay_rate(policy, age)
+    base_rate = get_copay_rate(policy, age)
+
+    copay_rate = get_versioned_copay(
+        base_rate,
+        admission_date,
+        network
+    )
 
     copay_amount = round(
         eligible_amount * copay_rate, 2
@@ -169,19 +200,26 @@ def adjudicate_claim(
 
     return {
         "policy": policy,
+        "rule_version": version,
+        "claim_type": claim_type,
+        "network": network,
         "total_billed": round(total_billed, 2),
         "room_limit": room_limit,
         "room_ratio": ratio,
         "eligible_amount": round(eligible_amount, 2),
+        "base_copay_rate": base_rate,
         "copay_rate": copay_rate,
         "copay_amount": copay_amount,
         "total_deductions": round(
             total_billed - payable_amount, 2
         ),
         "payable_amount": payable_amount,
+        "decision_reason": (
+            f"{claim_type} claim under {version} rules; "
+            f"co-pay {copay_rate:.0%}"
+        ),
         "line_items": line_items
     }
-
 
 if __name__ == "__main__":
 
@@ -203,7 +241,9 @@ if __name__ == "__main__":
         age=52,
         sum_insured=500000,
         actual_room_rent=5000,
-        is_icu=False
+        admission_date="2026-11-21",
+        discharge_date="2026-11-27",
+        network=True
     )
 
     print(json.dumps(result, indent=4))
