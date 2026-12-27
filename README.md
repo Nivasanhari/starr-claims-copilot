@@ -261,6 +261,30 @@ Bedrock access remains blocked by new-account verification. Use synthetic record
   the complete adjudication API.
 - Performed positive and negative API testing.
 
+## Live Application & Reviewer Access
+
+- Live application: https://starr-claims-copilot.duckdns.org
+- Officer workbench: https://starr-claims-copilot.duckdns.org/officer
+- Demo username: officer1
+- Demo password: 1234
+
+### Automated Evaluation
+
+The automated evaluation endpoint does not require
+officer authentication.
+
+POST /api/eval/claims
+
+The endpoint returns a status URL for polling the
+claim processing result.
+
+### Security
+
+- HTTPS is enabled.
+- SOAP decision writes are disabled.
+- Credentials are managed through environment variables.
+- Confidential configuration files are excluded from Git.
+- The application is intended for synthetic demonstration data.
 ## Disclaimer
 
 This application is an insurance claims processing prototype
