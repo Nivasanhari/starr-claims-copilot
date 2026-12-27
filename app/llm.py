@@ -1,11 +1,12 @@
-"""Bedrock India is the default. Native development may opt into an existing local client."""
+"""Bounded inference for Bedrock India and the optional local Ollama backend."""
+import json
 import os
 from pathlib import Path
 from threading import BoundedSemaphore
 
 import requests
 
-LOCAL_MODEL = "qwen3:4b-instruct-2507-q4_K_M"
+LOCAL_MODEL = "qwen2.5:0.5b-instruct"
 INDIA_PROFILE = "in.anthropic.claude-haiku-5-5"
 BEDROCK_URL = f"https://bedrock-runtime.ap-south-1.amazonaws.com/model/{INDIA_PROFILE}/converse"
 TOKEN_PATH = Path("/run/secrets/bedrock/token")
@@ -55,7 +56,7 @@ def _bedrock(prompt, system_prompt):
         return text
 
 
-def ask_llm(prompt, system_prompt="You are a helpful assistant."):
+def ask_llm(prompt, system_prompt="You are a helpful assistant.", *, clause_ids=None):
     if not INFERENCE_SLOT.acquire(blocking=False):
         raise ModelUnavailable("Model busy")
     try:
@@ -63,14 +64,31 @@ def ask_llm(prompt, system_prompt="You are a helpful assistant."):
             return _bedrock(prompt, system_prompt)
         if provider() != "ollama":
             raise ModelUnavailable("Model disabled")
-        # Only local development installs this dependency.
-        from ollama import Client
-        client = Client(host=os.getenv("LOCAL_OLLAMA_URL") or "http://127.0.0.1:11434", timeout=120)
-        response = client.chat(
-            model=LOCAL_MODEL,
-            messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": prompt}],
-            options={"temperature": 0.1, "num_ctx": 4096})
-        return response.message.content
+        if len((prompt + system_prompt).encode("utf-8")) > 900:
+            raise ModelUnavailable("Prompt exceeds local context budget")
+        url = os.getenv("LOCAL_OLLAMA_URL") or "http://127.0.0.1:11434"
+        with requests.Session() as session:
+            session.trust_env = False
+            response = session.post(url.rstrip("/") + "/api/chat", json={
+                "model": LOCAL_MODEL,
+                "messages": [{"role": "system", "content": system_prompt},
+                             {"role": "user", "content": prompt}],
+                **({"format": {"type": "string", "enum": list(clause_ids)}} if clause_ids else {}),
+                "stream": False, "keep_alive": 0,
+                "options": {"temperature": 0, "num_ctx": 1024, "num_predict": 32,
+                            "num_thread": 1, "num_batch": 32},
+            }, timeout=(2, 60), allow_redirects=False)
+            if response.status_code != 200:
+                raise ModelUnavailable("Local inference failed")
+            reply = response.json()
+            if not reply.get("done") or reply.get("done_reason") != "stop":
+                raise ModelUnavailable("Incomplete local response")
+            content = reply["message"]["content"]
+            if clause_ids:
+                content = json.loads(content)
+                if content not in clause_ids:
+                    raise ModelUnavailable("Unknown clause")
+            return content
     except Exception:
         raise ModelUnavailable("Model unavailable") from None
     finally:

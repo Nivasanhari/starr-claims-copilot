@@ -58,13 +58,12 @@ def cited_explanation(decision, *, rank=True):
         raise ValueError("Source clause unavailable")
     selected = ""
     if rank:
-        if provider() == "ollama":
-            prompt = "\n".join(f"{key} {text}" for key, text in clauses.items())
-            prompt += f"\nCalculation reasons: {evidence}"
-        else:
-            # Only allowlisted policy excerpts leave the VM, never claim document text.
-            prompt = "\n".join(f"{key} {clauses[key]}" for key in sorted(required))
-        selected = ask_llm(prompt, "Rank applicable clauses in calculation order. "
+        prompt = "\n".join(f"{key} {clauses[key]}" for key in sorted(required))
+        if provider() == "ollama" and required:
+            selected = ask_llm(prompt, "Select the clause that applies first in calculation order.",
+                               clause_ids=sorted(required))
+        elif provider() != "ollama":
+            selected = ask_llm(prompt, "Rank applicable clauses in calculation order. "
                            "Return only a comma-separated list of clause numbers, including M7 if relevant.")
     keys = re.findall(r"\b(?:[1-7]\.\d|M7)\b", selected)
     # Rank verified citations with the model. Always include the rules actually applied.
@@ -76,44 +75,24 @@ def explain_policy(policy, question, version="2026"):
 
     if provider() != "ollama":
         raise ModelUnavailable("Free-form policy questions are local only")
-    context = retrieve_policy(policy)
-    if version == "2027":
-        context += "\nM7 amendment: " + M7
-
-    
-    system_prompt = """
-You are a health insurance policy assistant.
-
-Follow these mandatory rules:
-
-1. Answer only using the supplied policy document.
-2. Cite the clause supporting your conclusion.
-3. Do not assume missing information means exclusion.
-4. Distinguish explicit coverage from explicit exclusion.
-5. If the policy does not clearly answer the question,
-   respond with "Insufficient information".
-6. Recommend officer review when uncertain.
-7. Do not invent policy conditions.
-8. Do not make final claim approval decisions.
-9. Keep your conclusion consistent with the evidence.
-
-Return:
-- Answer
-- Relevant clause
-- Reason
-- Officer review required: Yes or No
-"""
-
-
-    prompt = f"""
-Policy document:
-{context}
-
-Question:
-{question}
-"""
-
-    return ask_llm(prompt, system_prompt)
+    clauses = policy_clauses(policy, version)
+    terms = set(re.findall(r"\w{3,}", question.lower())) - {
+        "does", "the", "what", "are", "for", "policy", "cover", "and", "this"}
+    ranked = sorted(clauses, key=lambda key: -len(
+        terms.intersection(re.findall(r"\w+", clauses[key].lower()))))
+    instruction = "Select one clause ID answering the question, or NONE. Return only the ID."
+    prompt = f"Question: {question}\n"
+    candidates = []
+    for key in ranked:
+        excerpt = f"{key} {clauses[key]}\n"
+        if len((instruction + prompt + excerpt).encode("utf-8")) <= 900:
+            candidates.append(key)
+            prompt += excerpt
+    if candidates:
+        key = ask_llm(prompt, instruction, clause_ids=[*candidates, "NONE"]).strip()
+        if key in candidates:
+            return f"[{key}] {clauses[key]}"
+    return "Insufficient information"
 
 
 if __name__ == "__main__":

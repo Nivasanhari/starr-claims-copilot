@@ -14,4 +14,9 @@ else
     echo "Docker Compose v2 or newer must be available to this user or sudo." >&2
     exit 1
 fi
-exec "${compose[@]}" -p starr --env-file .env -f compose.yaml -f compose.deploy.yaml "$@"
+overrides=()
+if [[ ${1:-} == --ollama ]]; then
+    overrides=(-f compose.ollama.yaml)
+    shift
+fi
+exec "${compose[@]}" -p starr --env-file .env -f compose.yaml -f compose.deploy.yaml "${overrides[@]}" "$@"

@@ -1,0 +1,16 @@
+# Isolated test project. No production mounts, secrets, published ports or jobs.
+services:
+  claims:
+    build:
+      context: ..
+      target: lightsail
+    cpus: "1.5"
+    pids_limit: 96
+    environment:
+      OCR_RECHECK_BILLS: "1"
+      OMP_THREAD_LIMIT: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MALLOC_ARENA_MAX: "2"
+      ENABLE_EVAL: "0"
+    volumes:
+      - ../scripts/ollama_memory.py:/tmp/ollama_memory.py:ro

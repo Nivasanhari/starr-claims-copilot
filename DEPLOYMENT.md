@@ -19,7 +19,7 @@ A ready-to-transfer archive is available locally at `runtime/starr-lightsail.tar
 ```powershell
 New-Item -ItemType Directory -Force runtime | Out-Null
 $sourceFiles = @(Get-ChildItem app,tests -File -Filter '*.py' | ForEach-Object { Resolve-Path -Relative $_.FullName })
-tar.exe -czf runtime/starr-lightsail.tar.gz Dockerfile .dockerignore .env.example compose.yaml compose.deploy.yaml requirements-runtime.txt app/workbench.html deploy/claims.sh deploy/http.conf deploy/claims.conf scripts/smoke_eval.py DEPLOYMENT.md @sourceFiles
+tar.exe -czf runtime/starr-lightsail.tar.gz Dockerfile .dockerignore .env.example compose.yaml compose.deploy.yaml compose.ollama.yaml deploy/compose.memory.yaml scripts/ollama_memory.py requirements-runtime.txt app/workbench.html deploy/claims.sh deploy/http.conf deploy/claims.conf scripts/smoke_eval.py DEPLOYMENT.md @sourceFiles
 if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
 ```
 
@@ -166,3 +166,45 @@ Get-Content -Raw 'C:\private\smoke-case.json' | .\.venv\Scripts\python.exe scrip
 The first test uses a [W3C dummy PDF](https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf) and expects review with zero payable. It does not prove SOAP access. The second expects populated fields, no flags and positive payment. Both check health, access restrictions, validation, polling and cache headers. They do not submit officer decisions. Verify the expected amount, source pages and persistence across a quiet restart. Visit `https://YOUR_HOST/officer` with the configured test credentials. Keep the status URLs private.
 
 Monitor `sudo docker stats --no-stream`, `free -h`, `df -h /` and queue progress. The 48 MiB per-claim cap can still fill a small disk. Close intake before disk exhaustion, preserve the SQLite volume and back up using an approved encrypted India location. If memory is tight, stop concurrent previews or requests first. Do not scale out, upgrade the instance or remove volumes. Keep monitoring through January 31, 2027.
+
+## Optional Ollama on the existing 2 GB instance
+
+Bedrock remains the default. For local inference the application and Ollama each have a hard 768 MiB limit with no additional swap, leaving 512 MiB of the nominal 2 GiB for Linux, Docker and other services. Ollama binds only to loopback inside the claims network namespace. Keep port 11434 closed and retain the existing proxy configuration. Only port 8000 has a host mapping. The model cache uses its own volume.
+
+The local model selects or orders source clause IDs. Adjudication supplies the applicable clauses for claim explanations. Displayed wording comes from the policy or its versioned amendment. The small model can rank clauses poorly. A 1,024-token context, conservative 900-byte input budget and 32-token output limit favor short excerpts. Long claim explanations, timeouts and concurrent requests fall back to deterministic citations. Each cold inference reloads the model. Bedrock remains available by switching providers with the existing verification gates.
+
+### Predeployment memory check
+
+A Windows CPU smoke test using the actual model and Tesseract sampled a peak aggregate working set of 661,962,752 bytes (631 MiB) across Python, Ollama and Tesseract at 200 ms intervals. Six synthetic 20-megapixel pages completed during cold inference. The model selected the expected clause and its loaded-model list emptied. This measurement excludes Linux container overhead and host services. The local Docker engine failed while extracting the Ollama image, so the Linux cgroup test and target-host headroom remain unverified.
+
+After review, run the following from the checkout on the target during a maintenance window. Start with the existing worker stopped after active jobs finish. Check available disk and memory first. This isolated Compose project runs the application and a synthetic 20-megapixel OCR page without mounting the claims database. Docker must expose cgroup v2 memory counters. Compare host available memory before and during the run using `free -m` in a second terminal.
+
+```bash
+mem=(docker compose -p starr-memory -f deploy/compose.memory.yaml -f compose.ollama.yaml)
+"${mem[@]}" up -d --build
+"${mem[@]}" exec -T ollama ollama pull qwen2.5:0.5b-instruct
+"${mem[@]}" exec -T -e PYTHONPATH=/srv claims python /tmp/ollama_memory.py
+for service in claims ollama; do
+    "${mem[@]}" exec -T "$service" cat /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.events
+done
+"${mem[@]}" down
+```
+
+Require completed OCR, the expected citation, model unloading, zero OOM events and enough host headroom for nginx and Docker. Peak counters include model download and startup. A synthetic page cannot establish capacity for every scan. If the check fails, restart the existing Bedrock configuration and keep the optional backend disabled.
+
+### Enable and roll back after review
+
+Use the existing production project name and directory. Record the volume name mounted at `/srv/runtime` with `docker inspect` and take the existing SQLite/upload backup with the worker stopped. The helper retains project `starr` and the existing `claims-data` mount in either mode. Use `--ollama` for subsequent production Compose commands while this mode is enabled.
+
+```bash
+bash deploy/claims.sh --ollama up -d --build
+bash deploy/claims.sh --ollama exec -T ollama ollama pull qwen2.5:0.5b-instruct
+bash deploy/claims.sh --ollama ps
+```
+
+Verify the volume name matches, health succeeds, existing claims remain visible and an officer explanation contains source citations. To roll back after active jobs finish, run the following. It removes only the optional service container and restores the original claims resource limits and Bedrock selection. Keep named volumes throughout.
+
+```bash
+bash deploy/claims.sh --ollama rm -sf ollama
+bash deploy/claims.sh up -d --no-build --wait claims
+```
