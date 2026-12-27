@@ -1,0 +1,27 @@
+services:
+  claims:
+    build: .
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      ENABLE_EVAL: ${ENABLE_EVAL:-0}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      SOAP_USERNAME: ${SOAP_USERNAME:-}
+      SOAP_PASSWORD: ${SOAP_PASSWORD:-}
+      ENABLE_SOAP_WRITES: ${ENABLE_SOAP_WRITES:-0}
+      OFFICER_USERS: ${OFFICER_USERS:-}
+      LOCAL_OLLAMA_URL: ${LOCAL_OLLAMA_URL:-http://host.docker.internal:11434}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - claims-data:/srv/runtime
+      - ./data/policies:/srv/data/policies:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+volumes:
+  claims-data:

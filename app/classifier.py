@@ -15,5 +15,8 @@ def classify_document(text):
     elif "member" in text and "policy no" in text:
         return "id"
 
+    elif "diagnostics lab" in text or "lab report" in text or "haemoglobin" in text:
+        return "lab"
+
     else:
         return "other"

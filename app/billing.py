@@ -3,8 +3,9 @@ import re
 
 def extract_line_items(text):
 
+    text = re.sub(r"(?<=\d)[ \t]*,[ \t]*(?=\d)", "", text)
     matches = re.findall(
-        r"^(.+?)[ \t]+([\d,]+\.\d{2})[ \t]*$",
+        r"^(.+?)[ \t]+([\d,]+\.\d{2})[ \t:;]*$",
         text,
         re.MULTILINE
     )
@@ -13,9 +14,9 @@ def extract_line_items(text):
 
     for name, amount in matches:
 
-        name = name.strip().rstrip(":").strip()
+        name = name.strip(" \t:;")
 
-        if name.lower() in ["total", "grand total", "subtotal"]:
+        if re.match(r"^(grand total|subtotal|total|amount due)\b", name, re.I):
             continue
 
         amount = float(amount.replace(",", ""))

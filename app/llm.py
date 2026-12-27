@@ -1,11 +1,12 @@
 
+import os
 from ollama import Client
 
 
 MODEL = "qwen3:4b-instruct-2507-q4_K_M"
 
 client = Client(
-    host="http://localhost:11434",
+    host=os.getenv("LOCAL_OLLAMA_URL") or "http://127.0.0.1:11434",
     timeout=120
 )
 

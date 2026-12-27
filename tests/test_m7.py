@@ -101,5 +101,22 @@ class TestM7(unittest.TestCase):
         )
 
 
+    def test_additional_scenarios(self):
+        from tests.test_rules import decide
+        for label, changes, expected in (
+            ("Explicit day-care", dict(discharge_summary="Day-care surgery"), [50000, 90000]),
+            ("Daycare senior", dict(discharge_summary="Daycare", policy="Starr Senior Care",
+                                    network=False), [40000, 63000]),
+            ("Cataract at 61", dict(age=61, diagnosis="Cataract", network=False), [36000, 30000]),
+            ("Family inpatient", dict(policy="Starr Family Floater", network=False), [58000, 49300]),
+            ("Network birthday", dict(age=61), [45000, 45000]),
+        ):
+            with self.subTest(label=label):
+                actual = [decide(admission_date=day, **changes)["payable_amount"]
+                          for day in ("2026-12-31", "2027-01-01")]
+                print(label, actual)
+                self.assertEqual(actual, expected)
+
+
 if __name__ == "__main__":
     unittest.main()

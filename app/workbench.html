@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Starr Health · Claims</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f8;color:#152f44;font:15px/1.5 system-ui,sans-serif}
+header,main,.row{display:flex;align-items:center;gap:16px;justify-content:space-between}header{padding:16px 4%;background:#0e3047;color:white}
+header strong{font-size:19px}header span{color:#a4e6dd}main{align-items:flex-start;max-width:1450px;margin:24px auto;padding:0 3%;gap:24px}
+aside{width:305px;flex-shrink:0}article{flex:1;min-width:0}section,details{padding:20px;background:white;border:1px solid #d9e3eb;border-radius:12px;margin-bottom:14px;overflow:auto}
+h1,h2,h3,p{margin:0 0 12px}h1{font-size:26px}h2{font-size:18px}h3{font-size:15px}small,.muted{color:#50677a}
+button,select,input,textarea{font:inherit;padding:9px 12px;border:1px solid #b5c5ce;border-radius:7px;max-width:100%}
+button,summary{cursor:pointer;font-weight:600}button{background:#08685f;color:white;border-color:#08685f}button:hover{filter:brightness(.92)}
+button:disabled{opacity:.6}a{color:#006c68}label{display:grid;gap:4px;margin:10px 0}textarea{width:100%}
+.queue{width:100%;border:0;border-top:1px solid #e0e8ed;background:white;text-align:left;color:inherit;border-radius:0;padding:13px 8px;overflow-wrap:anywhere}
+.queue.active{background:#e5f6f2;border-left:4px solid #087c6d}.queue span{float:right;font-size:13px;color:#00665d}
+#jobs{max-height:65vh;overflow:auto}.amount{color:#07675f;font-size:25px;font-weight:700;white-space:nowrap}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:9px 5px;text-align:left;border-bottom:1px solid #e8edf1}
+.warning,#error:not(:empty){background:#fff2d7;color:#79460c;padding:12px;border-radius:7px;margin-bottom:12px}
+#explanation{white-space:pre-wrap}.row{flex-wrap:wrap}article{overflow-wrap:anywhere}#error:not(:empty){margin:15px 4%}
+@media(max-width:800px){main{display:block}aside{width:auto}#jobs{max-height:240px}section{padding:14px}}
+</style>
+<header><strong>Starr Health <span> / Claims</span></strong><div id="actor"></div></header>
+<div id="error" role="alert"></div>
+<main>
+<aside>
+<details><summary>＋ New claim</summary>
+<form id="upload">
+<label>Claim ID<input name="claim_id" required maxlength="100"></label>
+<label>Policy number<input name="policy_number" required maxlength="100"></label>
+<label>Hospital<select name="network"><option value="true">Network</option><option value="false">Non-network</option></select></label>
+<label>Documents<input name="files" type="file" multiple required accept=".pdf,.jpg,.jpeg,.png"></label>
+<button>Queue claim</button>
+</form></details>
+<section><h2>Claim queue</h2><p class="muted" id="metrics"></p><div id="jobs"></div></section>
+</aside>
+<article id="view"><section><h1>Review a claim</h1>Choose a ready claim in the queue or upload documents using New claim.</section></article>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const escapeText=value=>String(value??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=n=>Number(n).toLocaleString('en-IN',{style:'currency',currency:'INR'});
+const when=n=>new Date(n*1000).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'});
+let selected='', writes=false;
+async function request(path='',opts={}){
+  const res=await fetch('/officer/jobs'+path,{...opts,headers:{'X-Officer-Action':'1',...opts.headers}});
+  const data=await res.json();
+  if(!res.ok) throw new Error(typeof data.detail==='string'?data.detail:'Please check the form fields.');
+  return data;
+}
+function report(error){el('error').textContent=error.message}
+async function refresh(){
+  const data=await request();
+  writes=data.writes;
+  el('actor').textContent='Officer · '+data.actor;
+  el('metrics').textContent=data.metrics.reviewed+' reviewed · '+(data.metrics.mean_seconds==null?'No turnaround data':Math.round(data.metrics.mean_seconds)+'s mean turnaround');
+  el('jobs').innerHTML=data.jobs.map(j=>`<button class="queue ${selected===j.id?'active':''}" data-job="${j.id}" ${j.status!=='ready'?'disabled':''}>
+    <span>${escapeText(j.verdict||j.status)}</span>${escapeText(j.claim_id)}<br><small>${escapeText(j.state||j.progress)} · ${when(j.created)}</small></button>`).join('')||'Queue empty';
+}
+el('jobs').onclick=e=>{const button=e.target.closest('button');if(button) show(button.dataset.job).catch(report)};
+el('upload').onsubmit=async e=>{
+  e.preventDefault();el('error').textContent='';
+  try{await request('',{method:'POST',body:new FormData(e.target)});e.target.reset();e.target.parentElement.open=false;await refresh()}catch(err){report(err)}
+};
+async function show(id){
+  el('error').textContent='';
+  const d=await request('/'+id);
+  selected=id;
+  const {detail:t,result:r,decision:record}=d, calc=t.decision, claim=t.claim;
+  const link=(file,page,name)=>`<a target="_blank" rel="noopener" href="/officer/jobs/${id}/pages/${file}/${page}">${escapeText(name)} · p${page}</a>`;
+  el('view').innerHTML=`<section>
+    <div class="row"><h1>${escapeText(claim.patient_name||'Name unavailable')}</h1><div class="amount">${money(r.payable_amount)}</div></div>
+    <p>${escapeText(d.claim_id)} · ${escapeText(d.policy_number)} · ${escapeText(t.policy.policy)} · ${r.claim_type}</p>
+    <h2>Recommendation · ${r.decision.toUpperCase()}</h2>
+    ${t.reason?'<p class="warning">'+escapeText(t.reason)+' '+escapeText(r.fraud_flags.join(', '))+'</p>':''}
+    <p>${escapeText(calc?.decision_reason||'Officer review required')}</p>
+    <small>${t.fraud.duplicate_documents.length} repeated documents or pages ignored</small>
+    </section><section><h2>Evidence</h2><table>
+    ${Object.entries(claim.source_pages).map(([k,v])=>`<tr><th>${escapeText(k.replaceAll('_',' '))}</th><td>${escapeText(claim[k])}</td><td>${link(v.file,v.page,claim.field_sources[k])}</td></tr>`).join('')}
+    </table><p></p>${t.documents.map(p=>link(p.file_index,p.page,p.document_type)).join(' &nbsp; ')}
+    <p></p><small>Core age ${escapeText(t.policy.age)} · First cover ${escapeText(t.policy.first_policy_start)} · Sum insured ${escapeText(t.policy.sum_insured)} · Network ${escapeText(t.policy.network)}</small></section>
+    <section><h2>Bill calculation</h2><table><tr><th>Item</th><th>Billed</th><th>Eligible</th><th>Reason</th></tr>
+    ${t.billing_items.map((i,n)=>{const l=calc?.line_items[n];return `<tr><td>${link(i.file,i.page,i.name)}</td><td>${money(i.amount)}</td><td>${l?money(l.eligible_amount):'—'}</td><td>${escapeText(l?.reason)}</td></tr>`}).join('')}</table>
+    ${calc?`<p></p><p>After limits ${money(calc.eligible_amount)} · Co-pay ${money(calc.copay_amount)} · Total deductions ${money(calc.total_deductions)}</p>
+    <button id="explain">Explain policy clauses</button><div id="explanation"></div>`:''}</section>
+    <section><h2>Ask about this claim</h2>
+    <div id="answers" aria-live="polite"></div>
+    <form id="chat"><label>Ask about an extracted field or bill item
+    <input name="question" maxlength="300" placeholder="How much was charged for pharmacy?" required></label>
+    <button>Find evidence</button></form></section>
+    <section><h2>Officer decision</h2>
+    ${record?`<p>${escapeText(record.officer)} · ${record.verdict} · ${money(record.amount)} · ${escapeText(record.state)}</p><p>${escapeText(record.reason)}</p>
+    ${writes&&record.job===id&&record.state!=='matched'?'<button id="sync">Submit or reconcile with core</button>':''}`:
+    `<form id="decision"><div class="row"><label>Decision<select name="verdict">${['approve','partial','reject','query'].map(v=>'<option '+(r.decision===v?'selected':'')+'>'+v+'</option>').join('')}</select></label>
+    <label>Payable INR<input type="number" min="0" required step="0.01" name="amount" value="${r.payable_amount}"></label></div>
+    <label>Reason for accepting or overriding<textarea required maxlength="500" name="reason"></textarea></label>
+    <button>Record final decision locally</button></form>`}</section>
+    <section><h2>Audit history · IST</h2>${d.audit.map(a=>`<p><small>${when(a.created)} · ${escapeText(a.actor)}</small><br>${escapeText(a.action)} ${escapeText(a.note)}</p>`).join('')}</section>`;
+  el('chat').onsubmit=async e=>{
+    e.preventDefault();
+    const form=e.target, question=form.elements.question.value, messages=el('answers');
+    const button=form.querySelector('button');button.disabled=true;button.textContent='Searching…';
+    try{
+      const reply=await request('/'+id+'/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question})});
+      messages.insertAdjacentHTML('beforeend',`<p><strong>${escapeText(question)}</strong><br>${escapeText(reply.answer)}<br>
+        ${reply.sources.map(s=>escapeText(s.text)+' · '+link(s.file,s.page,s.kind)).join('<br>')}</p>`);
+      form.reset();
+    }catch(err){report(err)}finally{button.disabled=false;button.textContent='Find evidence'}
+  };
+  if(el('decision'))el('decision').onsubmit=async e=>{
+    e.preventDefault();const body=Object.fromEntries(new FormData(e.target));body.amount=Number(body.amount);
+    if(!confirm('Save this final decision? It cannot be edited.'))return;
+    try{await request('/'+id+'/decision',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});await show(id)}catch(err){report(err)}
+  };
+  if(el('sync'))el('sync').onclick=async()=>{
+    if(!confirm('Send the recorded decision to the SOAP core or check its status?'))return;
+    try{await request('/'+id+'/sync',{method:'POST'});await show(id)}catch(err){report(err)}
+  };
+  if(el('explain'))el('explain').onclick=async()=>{
+    const target=el('explanation');target.textContent='Reading policy…';
+    try{const a=await request('/'+id+'/explain',{method:'POST'});target.textContent=a.explanation||'Local model unavailable. Check policy wording.'}catch(err){report(err)}
+  };
+  await refresh();
+}
+refresh().catch(report);setInterval(()=>refresh().catch(report),4000);
+</script>
+</html>

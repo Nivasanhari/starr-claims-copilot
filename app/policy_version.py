@@ -34,7 +34,7 @@ def get_claim_type(
     summary = discharge_summary or ""
 
     if re.search(
-        r"\bday[\s-]+care\b",
+        r"\bday[\s-]*care\b",
         summary,
         re.IGNORECASE
     ):

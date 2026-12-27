@@ -1,6 +1,7 @@
 
 from datetime import date
 import hashlib
+import re
 from pathlib import Path
 def get_file_hash(file_path):
 
@@ -41,23 +42,37 @@ def detect_duplicate_files(claim_folder):
 
     return duplicates
 
-def detect_fraud(claim, items, documents):
+def normalize_name(name):
+    # Tesseract frequently confuses uppercase I and lowercase l.
+    return re.sub(r"[\W_]+", "", name.casefold()).replace("l", "i")
+
+
+def bill_keys(text, number, fingerprint):
+    canonical = re.sub(r"\s+", "", text.casefold())
+    keys = ["file:" + fingerprint, "page:" + hashlib.sha256(canonical.encode()).hexdigest()]
+    if number:
+        keys.append("bill:" + hashlib.sha256(number.upper().encode()).hexdigest())
+    return keys
+
+
+def detect_fraud(claim, items, documents, policy=None):
 
     flags = []
 
     # 1. Impossible dates
 
-    admission = claim.get("admission_date")
-    discharge = claim.get("discharge_date")
-
-    if admission and discharge:
-
+    for record in [claim, *documents]:
+        admission = record.get("admission_date")
+        discharge = record.get("discharge_date")
         try:
-            if date.fromisoformat(discharge) < date.fromisoformat(admission):
+            start = date.fromisoformat(admission) if admission else None
+            end = date.fromisoformat(discharge) if discharge else None
+            if start and end and end < start:
                 flags.append("impossible_dates")
-
+                break
         except ValueError:
             flags.append("impossible_dates")
+            break
 
     # 2. Billing amount mismatch
 
@@ -74,7 +89,9 @@ def detect_fraud(claim, items, documents):
 
     # 3. Patient name mismatch
 
-    names = set()
+    policy = policy or {}
+    names = {normalize_name(policy["member_name"])} if policy.get("member_name") else set()
+    ages = {policy["age"]} if policy.get("age") is not None else set()
 
     for document in documents:
 
@@ -86,9 +103,11 @@ def detect_fraud(claim, items, documents):
         name = document.get("patient_name")
 
         if name:
-            names.add(" ".join(name.lower().split()))
+            names.add(normalize_name(name))
+        if document.get("age") is not None:
+            ages.add(document["age"])
 
-    if len(names) > 1:
+    if len(names) > 1 or len(ages) > 1:
         flags.append("name_age_mismatch")
 
     return flags
@@ -98,7 +117,7 @@ def detect_fraud(claim, items, documents):
 if __name__ == "__main__":
 
     claim = {
-        "patient_name": "Geeta Menon",
+        "patient_name": "Example Member",
         "admission_date": "2026-11-27",
         "discharge_date": "2026-11-21",
         "total_billed": 50000
@@ -112,11 +131,11 @@ if __name__ == "__main__":
     documents = [
         {
             "document_type": "bill",
-            "patient_name": "Geeta Menon"
+            "patient_name": "Example Member"
         },
         {
             "document_type": "discharge",
-            "patient_name": "Ravi Kumar"
+            "patient_name": "Different Member"
         }
     ]
 

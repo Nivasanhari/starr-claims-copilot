@@ -1,217 +1,139 @@
+"""One ingestion and adjudication path for uploads, queued jobs and evaluation."""
 import json
+from datetime import date
 from pathlib import Path
 
 from app.merger import merge_claims
-from app.ocr import extract_text
+from app.ocr import extract_pages
 from app.classifier import classify_document
 from app.extractor import extract_claim
 from app.billing import extract_line_items
 from app.rules import adjudicate_claim
-from app.fraud import detect_fraud, get_file_hash
-from app.rag import explain_policy
+from app.policy_version import get_claim_type
+from app.fraud import detect_fraud, get_file_hash, bill_keys, normalize_name
+from app.rag import cited_explanation
+from app.llm import MODEL
+
+FIELDS = ("patient_name", "admission_date", "discharge_date", "diagnosis", "total_billed")
 
 
-def process_documents(files, policy_details=None):
-
-    billing_items = []
-    discharge_summaries = []
-    results = []
-    documents = []
-
-    seen_hashes = {}
-    duplicate_documents = []
-
-    for file_path, original_name in files:
-
-        file = Path(file_path)
-
-        if file.suffix.lower() not in [
-            ".pdf", ".jpg", ".jpeg", ".png"
-        ]:
+def ingest(files, progress=None):
+    seen, seen_pages = {}, {}
+    pages, items, duplicates, summaries, keys = [], [], [], [], []
+    for index, (path, name) in enumerate(files):
+        if Path(path).suffix.lower() not in {".pdf", ".jpg", ".jpeg", ".png"}:
             continue
-
-        # 1. Duplicate detection
-
-        fingerprint = get_file_hash(file)
-
-        if fingerprint in seen_hashes:
-
-            duplicate_documents.append({
-                "original": seen_hashes[fingerprint],
-                "duplicate": original_name
-            })
-
+        fingerprint = get_file_hash(path)
+        if fingerprint in seen:
+            duplicates.append({"original": seen[fingerprint], "duplicate": name})
             continue
+        seen[fingerprint] = name
+        previous = None
+        for number, text in enumerate(extract_pages(path), 1):
+            kind = classify_document(text)
+            lines = extract_line_items(text) if kind in ("bill", "other") else []
+            if previous == "bill" and kind == "other" and lines:
+                kind = "bill"
+            previous = kind
+            claim = extract_claim(text)
+            if kind == "bill":
+                identifiers = bill_keys(text, claim["bill_number"], fingerprint)
+                if identifiers[1] in seen_pages:
+                    duplicates.append({"original": seen_pages[identifiers[1]], "duplicate": name})
+                    continue
+                seen_pages[identifiers[1]] = name
+                keys.extend(identifiers)
+                items.extend({**item, "file": index, "page": number} for item in lines)
+            elif kind == "discharge":
+                summaries.append(text)
+            pages.append(dict(filename=name, file_index=index, page=number, document_type=kind,
+                              extracted_data=claim))
+        if progress:
+            progress(index + 1, len(files))
+    return pages, items, duplicates, summaries, sorted(set(keys))
 
-        seen_hashes[fingerprint] = original_name
 
-        # 2. OCR and classification
-
-        text = extract_text(file)
-
-        document_type = classify_document(text)
-
-        # 3. Billing and discharge extraction
-
-        if document_type == "bill":
-
-            billing_items.extend(
-                extract_line_items(text)
-            )
-
-        elif document_type == "discharge":
-
-            discharge_summaries.append(text)
-
-        # 4. Claim field extraction
-
-        claim = extract_claim(text)
-
-        results.append({
-            **claim,
-            "file_name": original_name,
-            "document_type": document_type
-        })
-
-        documents.append({
-            "filename": original_name,
-            "document_type": document_type,
-            "extracted_data": claim
-        })
-
-    if not results:
-
-        return {
-            "status": "review_required",
-            "reason": "No supported documents processed"
-        }
-
-    # 5. Merge claim information
-
-    final_claim = merge_claims(results)
-
-    # 6. Fraud detection
-
-    fraud_flags = detect_fraud(
-        final_claim,
-        billing_items,
-        results
-    )
-
-    if duplicate_documents:
-
-        fraud_flags.append("duplicate_documents")
-
+def process_documents(files, policy_details=None, *, explain=True, register_bills=None, progress=None):
+    pages, items, duplicates, summaries, keys = ingest(files, progress)
+    records = [dict(**p["extracted_data"], file_name=p["filename"], document_type=p["document_type"],
+                    page=p["page"], file_index=p["file_index"]) for p in pages]
+    claim = merge_claims(records)
+    terms = dict(policy_details or {})
+    flags = detect_fraud(claim, items, records, terms)
+    if register_bills and keys and register_bills(keys):
+        flags.append("duplicate_bill")
+    member = terms.pop("member_name", None)
+    number = terms.pop("policy_number", None)
+    if member and claim["patient_name"] and normalize_name(member) == normalize_name(claim["patient_name"]):
+        claim["patient_name"] = member
+    review = []
+    if not pages:
+        review.append("No supported documents processed")
+    if flags:
+        review.append("Review document inconsistencies (7.4)")
+    if number and claim["policy_number"] and number != claim["policy_number"]:
+        review.append("Policy number differs from bill")
     response = {
-        "total_documents": len(documents),
-        "documents": documents,
-        "claim": final_claim,
-        "billing_items": billing_items,
-        "fraud": {
-            "flags": fraud_flags,
-            "duplicate_documents": duplicate_documents,
-            "review_required": bool(fraud_flags)
-        },
-        "status": "processed"
+        "total_documents": len({p["file_index"] for p in pages}), "documents": pages,
+        "claim": claim, "billing_items": items, "status": "processed",
+        "fraud": {"flags": flags, "duplicate_documents": duplicates,
+                  "review_required": bool(flags or duplicates)},
     }
-
-    # 7. Route suspicious claims for review
-
-    if fraud_flags:
-
-        response["status"] = "review_required"
-        response["reason"] = "Claim anomaly detected"
-
-        return response
-
-    # 8. Insurance adjudication
-
+    summary = "\n".join(summaries)
+    try:
+        response["claim_type"] = get_claim_type(claim["admission_date"], claim["discharge_date"], summary)
+    except (TypeError, ValueError):
+        response["claim_type"] = "inpatient"
     if policy_details is not None:
-
-        if not billing_items or not all([
-            final_claim.get("admission_date"),
-            final_claim.get("discharge_date"),
-            final_claim.get("total_billed") is not None
-        ]):
-
-            response["status"] = "review_required"
-            response["reason"] = "Missing claim information"
-
-            return response
-
-        extracted_total = sum(
-            item["amount"] for item in billing_items
-        )
-
-        if abs(
-            extracted_total - final_claim["total_billed"]
-        ) > 0.01:
-
-            response["status"] = "review_required"
-            response["reason"] = "Billing total mismatch"
-
-            return response
-
-        response["decision"] = adjudicate_claim(
-            items=billing_items,
-            **policy_details,
-            admission_date=final_claim["admission_date"],
-            discharge_date=final_claim["discharge_date"],
-            discharge_summary="\n".join(discharge_summaries)
-        )
-
-        # 9. RAG policy explanation
-
-        if response["decision"]["rule_version"] == "2026":
-
-            try:
-
-                explanation = explain_policy(
-                    policy_details["policy"],
-                    """
-                    Explain the policy rules for
-                    non-payable items, room rent,
-                    proportionate deductions and co-pay.
-
-                    Cite the relevant clauses.
-                    Do not calculate payable amounts
-                    or approve the claim.
-                    """
-                )
-
-                response["rag"] = {
-                    "model": "qwen3:4b-instruct-2507-q4_K_M",
-                    "status": "completed",
-                    "explanation": explanation
-                }
-
-            except Exception:
-
-                response["rag"] = {
-                    "status": "unavailable",
-                    "officer_review_required": True
-                }
-
+        if not items or any(claim[f] in (None, "") for f in FIELDS):
+            review.append("Missing billing or clinical evidence")
+        elif not terms:
+            review.append("Policy unavailable")
         else:
-
-            response["rag"] = {
-                "status": "policy_version_review_required",
-                "officer_review_required": True
-            }
-
+            if not terms.get("first_policy_start"):
+                review.append("First policy start date required to verify waiting periods")
+            terms.setdefault("actual_room_rent", claim["actual_room_rent"])
+            terms.setdefault("is_icu", claim["is_icu"])
+            if response["claim_type"] == "daycare":
+                terms["actual_room_rent"] = 0
+            if response["claim_type"] != "daycare" and not (terms["actual_room_rent"] or 0) > 0:
+                review.append("Daily room charge required")
+            else:
+                try:
+                    date.fromisoformat(claim["discharge_date"])
+                    response["decision"] = adjudicate_claim(
+                        items, **terms, admission_date=claim["admission_date"],
+                        discharge_date=claim["discharge_date"], discharge_summary=summary,
+                        diagnosis=claim["diagnosis"], procedure=claim["procedure"] or "",
+                        provisional="impossible_dates" in flags)
+                except ValueError as exc:
+                    review.append(str(exc))
+    if review or (duplicates and policy_details is None):
+        response.update(status="review_required", reason=". ".join(review) or "Duplicate documents")
+        if "decision" in response:
+            response["decision"]["decision"] = "query"
+    if explain and "decision" in response:
+        response["rag"] = explain_decision(response["decision"])
     return response
 
 
+def explain_decision(decision):
+    try:
+        answer = cited_explanation(decision)
+        return dict(model=MODEL, status="completed", explanation=answer)
+    except Exception:
+        return dict(status="unavailable", officer_review_required=True)
+
+
+def evaluator_result(detail):
+    decision = detail.get("decision", {})
+    fields = {k: detail["claim"].get(k) or (0 if k == "total_billed" else "") for k in FIELDS}
+    return {"decision": decision.get("decision", "query"),
+            "payable_amount": decision.get("payable_amount", 0),
+            "fields": fields, "fraud_flags": detail["fraud"]["flags"],
+            "claim_type": detail["claim_type"]}
+
+
 if __name__ == "__main__":
-
-    claim_folder = Path("data/claims/CLM001")
-
-    files = [
-        (file, file.name)
-        for file in sorted(claim_folder.iterdir())
-        if file.is_file()
-    ]
-
-    result = process_documents(files)
-
-    print(json.dumps(result, indent=4))
+    folder = Path("data/claims/CLM001")
+    print(json.dumps(process_documents([(f, f.name) for f in sorted(folder.iterdir())]), indent=4))
