@@ -4,7 +4,7 @@ import pymupdf
 import pytesseract
 from PIL import Image
 from pathlib import Path
-
+from app.merger import merge_claims
 tesseract_path = os.getenv("TESSERACT_CMD")
 
 if tesseract_path:
