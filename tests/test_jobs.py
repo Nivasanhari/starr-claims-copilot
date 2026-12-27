@@ -160,3 +160,30 @@ class TestJobs(unittest.TestCase):
             self.assertEqual(pool.call_args.kwargs["assert_hostname"], "example.org")
             self.assertEqual(pool.call_args.kwargs["server_hostname"], "example.org")
             self.assertFalse(request.call_args.kwargs["redirect"])
+
+    def test_duplicate_bill_within_claim(self):
+        path = self.folder / "claim.pdf"
+        path.write_bytes(pdf(BILL, SUMMARY))
+
+        detail = process_documents(
+            [
+                (path, "original.pdf"),
+                (path, "duplicate.pdf")
+            ],
+            policy_terms(META, True),
+            explain=False
+        )
+
+        result = evaluator_result(detail)
+
+        self.assertIn(
+            "duplicate_bill",
+            result["fraud_flags"]
+        )
+
+        self.assertEqual(result["decision"], "query")
+
+        self.assertEqual(
+            sum(item["amount"] for item in detail["billing_items"]),
+            12000
+        )    

@@ -8,6 +8,14 @@
 - Bedrock remains inactive pending new-account verification. Live SOAP writes remain unverified and disabled.
 - The synthetic gold set still has six `approve` labels where the rules return `partial` after Clause 5.1 deductions. See [the evaluation details](README.md#evidence-for-all-six-decision-mismatches) and [AI usage log](README.md#ai-usage-log).
 
+## 2026-12-27 - Final submission fixes
+
+- Fixed Docker application file permissions for the non-root user.
+- Improved duplicate bill detection within individual claims.
+- Preserved cross-claim duplicate detection.
+- Added a regression test for duplicate bill handling.
+- Preserved the automated evaluator API contract.
+
 ## 2026-12-27 - Mumbai Lightsail deployment preparation
 
 - Replaced the cloud Ollama container with an explicitly gated Bedrock India profile. Both Compose paths now use the same lightweight image. Native development defaults to Bedrock with policy-only fallback.

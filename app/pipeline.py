@@ -19,13 +19,22 @@ FIELDS = ("patient_name", "admission_date", "discharge_date", "diagnosis", "tota
 
 def ingest(files, progress=None):
     seen, seen_pages = {}, {}
+    bill_fingerprints = set()
+    duplicate_bill = False
     pages, items, duplicates, summaries, keys = [], [], [], [], []
     for index, (path, name) in enumerate(files):
         if Path(path).suffix.lower() not in {".pdf", ".jpg", ".jpeg", ".png"}:
             continue
         fingerprint = get_file_hash(path)
         if fingerprint in seen:
-            duplicates.append({"original": seen[fingerprint], "duplicate": name})
+            duplicates.append({
+                "original": seen[fingerprint],
+                "duplicate": name
+            })
+
+            if fingerprint in bill_fingerprints:
+                duplicate_bill = True
+
             continue
         seen[fingerprint] = name
         previous = None
@@ -37,30 +46,58 @@ def ingest(files, progress=None):
             previous = kind
             claim = extract_claim(text)
             if kind == "bill":
-                identifiers = bill_keys(text, claim["bill_number"], fingerprint)
+                bill_fingerprints.add(fingerprint)
+
+                identifiers = bill_keys(
+                    text, claim["bill_number"], fingerprint
+                )
+
                 if identifiers[1] in seen_pages:
-                    duplicates.append({"original": seen_pages[identifiers[1]], "duplicate": name})
+                    duplicates.append({
+                        "original": seen_pages[identifiers[1]],
+                        "duplicate": name
+                    })
+                    duplicate_bill = True
                     continue
+
                 seen_pages[identifiers[1]] = name
                 keys.extend(identifiers)
-                items.extend({**item, "file": index, "page": number} for item in lines)
+
+                items.extend({
+                    **item,
+                    "file": index,
+                    "page": number
+                } for item in lines)
             elif kind == "discharge":
                 summaries.append(text)
             pages.append(dict(filename=name, file_index=index, page=number, document_type=kind,
                               extracted_data=claim))
         if progress:
             progress(index + 1, len(files))
-    return pages, items, duplicates, summaries, sorted(set(keys))
+    return pages, items, duplicates, summaries, sorted(set(keys)), duplicate_bill
 
 
-def process_documents(files, policy_details=None, *, explain=True, register_bills=None, progress=None):
-    pages, items, duplicates, summaries, keys = ingest(files, progress)
+def process_documents(
+    files,
+    policy_details=None,
+    *,
+    explain=True,
+    register_bills=None,
+    progress=None
+):
+    pages, items, duplicates, summaries, keys, duplicate_bill = ingest(
+        files, progress
+    )
     records = [dict(**p["extracted_data"], file_name=p["filename"], document_type=p["document_type"],
                     page=p["page"], file_index=p["file_index"]) for p in pages]
     claim = merge_claims(records)
     terms = dict(policy_details or {})
     flags = detect_fraud(claim, items, records, terms)
-    if register_bills and keys and register_bills(keys):
+    cross_claim_duplicate = bool(
+        register_bills and keys and register_bills(keys)
+    )
+
+    if duplicate_bill or cross_claim_duplicate:
         flags.append("duplicate_bill")
     member = terms.pop("member_name", None)
     number = terms.pop("policy_number", None)

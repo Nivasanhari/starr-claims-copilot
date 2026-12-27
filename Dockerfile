@@ -11,4 +11,5 @@ ENV LLM_PROVIDER=bedrock
 COPY requirements-runtime.txt .
 RUN pip install --no-cache-dir --only-binary=:all: -r requirements-runtime.txt
 COPY app/ app/
+RUN chmod -R a+rX /srv/app
 USER claims
