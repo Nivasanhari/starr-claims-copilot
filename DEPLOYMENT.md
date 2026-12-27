@@ -2,7 +2,9 @@
 
 Use this runbook for the existing 2 GB, 2 vCPU, 60 GB Lightsail host with Docker and Compose already installed. The [Lightsail SSH username](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-ssh-using-terminal.html) is normally `ec2-user`. The tested image is Linux x86-64. The host runs Amazon Linux. The Dockerfile intentionally uses Debian packages inside its Python image. No Docker reinstall, account upgrade, extra instance or model subscription is needed to run the evaluator.
 
-**Default behaviour.** One container listens on 127.0.0.1:8000 and keeps SQLite and uploads in the named Docker volume. It has a 1,152 MiB memory cap with no extra swap, 1.5 CPUs, 96 processes, one Uvicorn worker and one sequential claim consumer. OCR and previews share a lock and Tesseract uses one thread. The production override forces SOAP writes off. There is no Ollama dependency or endpoint. The evaluator never calls Bedrock. When access, credit coverage or a short-term key is missing, the officer sees the policy excerpts without model ranking. Use synthetic claims only.
+**Production configuration.** The public evaluator runs on AWS Lightsail in Mumbai (`ap-south-1`). Production uses Qwen2.5 0.5B Instruct via the Ollama override. One claims worker handles a sequential job queue and stores SQLite and uploads on the existing named volume. OCR and previews share a lock. The evaluator bypasses inference. Bedrock remains inactive pending new-account verification. SOAP writes are disabled and live writes remain unverified. Use synthetic claims only.
+
+**Production verification.** All 32 regression tests passed, and the public evaluator smoke test passed. A live LLM request took 6.55 seconds and correctly retrieved Clause 4.1. Minimum available host memory during stress testing was 494.1 MiB. Ollama showed memory-limit pressure. Track the Ollama cgroup peak and memory events separately from host available memory. The [six gold-set decision discrepancies](README.md#evidence-for-all-six-decision-mismatches) remain open. See the [AI usage log](README.md#ai-usage-log).
 
 ## 1. Transfer from Windows
 
@@ -34,7 +36,7 @@ ssh.exe -i $key $vm
 
 ## 2. Configure the existing server
 
-Run in the SSH Bash session. Stop on errors. The helper checks for the installed Compose v2 plugin or standalone binary, using sudo when needed. It always selects both Compose files and the same project name. No Docker group change is needed.
+Run in the SSH Bash session. Stop on errors. The helper checks for the installed Compose v2 plugin or standalone binary, using sudo when needed. It selects the base and production Compose files with the existing project name. Pass `--ollama` to include the production model service. No Docker group change is needed.
 
 ```bash
 cd ~/starr
@@ -69,23 +71,24 @@ Build before accepting traffic because build-time memory is outside the containe
 
 ```bash
 cd ~/starr
-bash deploy/claims.sh version
-bash deploy/claims.sh config --quiet
-bash deploy/claims.sh config --services
-bash deploy/claims.sh build claims
-bash deploy/claims.sh up -d --no-build --wait --wait-timeout 120 claims
-bash deploy/claims.sh ps
+bash deploy/claims.sh --ollama version
+bash deploy/claims.sh --ollama config --quiet
+bash deploy/claims.sh --ollama config --services
+bash deploy/claims.sh --ollama build claims
+bash deploy/claims.sh --ollama up -d --no-build --wait --wait-timeout 120
+bash deploy/claims.sh --ollama exec -T ollama ollama pull qwen2.5:0.5b-instruct
+bash deploy/claims.sh --ollama ps
 curl -fsS http://127.0.0.1:8000/health
-bash deploy/claims.sh exec -T claims tesseract --version
-bash deploy/claims.sh exec -T claims python -c "from app.rag import POLICIES, retrieve_policy; assert all('5.1' in retrieve_policy(p) for p in POLICIES)"
-bash deploy/claims.sh exec -T claims python -c "from app.llm import provider; import os, importlib.util; assert provider()=='bedrock' and not importlib.util.find_spec('ollama') and os.environ['ENABLE_SOAP_WRITES']=='0'"
+bash deploy/claims.sh --ollama exec -T claims tesseract --version
+bash deploy/claims.sh --ollama exec -T claims python -c "from app.rag import POLICIES, retrieve_policy; assert all('5.1' in retrieve_policy(p) for p in POLICIES)"
+bash deploy/claims.sh --ollama exec -T claims python -c "from app.llm import provider; import os; assert provider()=='ollama' and os.environ['ENABLE_SOAP_WRITES']=='0'"
 sudo docker stats --no-stream
 df -h /
 ```
 
-Expect only `claims`, a healthy response, a loopback binding and successful assertions. If the host's SELinux policy is enforcing, check any denied volume or proxy access with the host administrator. Keep security enforcement in place. [Amazon Linux SELinux defaults](https://docs.aws.amazon.com/linux/al2023/ug/selinux.html) may differ on hardened systems.
+Expect `claims` and `ollama`, a healthy response, a loopback binding and successful assertions. If the host's SELinux policy is enforcing, check any denied volume or proxy access with the host administrator. Keep security enforcement in place. [Amazon Linux SELinux defaults](https://docs.aws.amazon.com/linux/al2023/ug/selinux.html) may differ on hardened systems.
 
-For a private browser check, run `ssh.exe -i $key -L 8000:127.0.0.1:8000 -N $vm` from another PowerShell terminal. Open `http://127.0.0.1:8000/officer` on Windows. When the origin changes, update `.env` and run `bash deploy/claims.sh up -d --no-build --wait claims` again.
+For a private browser check, run `ssh.exe -i $key -L 8000:127.0.0.1:8000 -N $vm` from another PowerShell terminal. Open `http://127.0.0.1:8000/officer` on Windows. When the origin changes, update `.env` and run `bash deploy/claims.sh --ollama up -d --no-build --wait` again with both services.
 
 ## 4. HTTPS and public evaluator
 
@@ -167,17 +170,15 @@ The first test uses a [W3C dummy PDF](https://www.w3.org/WAI/ER/tests/xhtml/test
 
 Monitor `sudo docker stats --no-stream`, `free -h`, `df -h /` and queue progress. The 48 MiB per-claim cap can still fill a small disk. Close intake before disk exhaustion, preserve the SQLite volume and back up using an approved encrypted India location. If memory is tight, stop concurrent previews or requests first. Do not scale out, upgrade the instance or remove volumes. Keep monitoring through January 31, 2027.
 
-## Optional Ollama on the existing 2 GB instance
+## Production Ollama on the existing 2 GB instance
 
-Bedrock remains the default. For local inference the application and Ollama each have a hard 768 MiB limit with no additional swap, leaving 512 MiB of the nominal 2 GiB for Linux, Docker and other services. Ollama binds only to loopback inside the claims network namespace. Keep port 11434 closed and retain the existing proxy configuration. Only port 8000 has a host mapping. The model cache uses its own volume.
+The base Compose configuration retains Bedrock for rollback. With the production Ollama override, the application and Ollama each have a hard 768 MiB limit with no additional swap, leaving 512 MiB of the nominal 2 GiB for Linux, Docker and other services. Ollama binds only to loopback inside the claims network namespace. Keep port 11434 closed and retain the existing proxy configuration. Only port 8000 has a host mapping. The model cache uses its own volume.
 
 The local model selects or orders source clause IDs. Adjudication supplies the applicable clauses for claim explanations. Displayed wording comes from the policy or its versioned amendment. The small model can rank clauses poorly. A 1,024-token context, conservative 900-byte input budget and 32-token output limit favor short excerpts. Long claim explanations, timeouts and concurrent requests fall back to deterministic citations. Each cold inference reloads the model. Bedrock remains available by switching providers with the existing verification gates.
 
 ### Predeployment memory check
 
-A Windows CPU smoke test using the actual model and Tesseract sampled a peak aggregate working set of 661,962,752 bytes (631 MiB) across Python, Ollama and Tesseract at 200 ms intervals. Six synthetic 20-megapixel pages completed during cold inference. The model selected the expected clause and its loaded-model list emptied. This measurement excludes Linux container overhead and host services. The local Docker engine failed while extracting the Ollama image, so the Linux cgroup test and target-host headroom remain unverified.
-
-After review, run the following from the checkout on the target during a maintenance window. Start with the existing worker stopped after active jobs finish. Check available disk and memory first. This isolated Compose project runs the application and a synthetic 20-megapixel OCR page without mounting the claims database. Docker must expose cgroup v2 memory counters. Compare host available memory before and during the run using `free -m` in a second terminal.
+Repeat this isolated check on the target after resource or model changes. Use a maintenance window and stop the existing worker after active jobs finish. The test uses synthetic OCR and does not mount the claims database. Docker must expose cgroup v2 memory counters. Compare host available memory before and during the run using `free -m` in a second terminal.
 
 ```bash
 mem=(docker compose -p starr-memory -f deploy/compose.memory.yaml -f compose.ollama.yaml)

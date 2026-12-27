@@ -4,7 +4,7 @@ AccioJob India AI Open 2026 · Forward Deployed Engineer, Scale · Hari Nivas M
 
 A FastAPI copilot for reviewing synthetic health insurance claims. It extracts evidence from scans, applies the policy in effect at admission and gives officers a page-by-page calculation they can check before recording a decision.
 
-**Submission status, 27 December 2026.** The [GitHub repository](https://github.com/Nivasanhari/starr-claims-copilot) is public. The local implementation and 20-claim evaluation are complete. Public deployment and live SOAP decision submission are pending authorisation. See [architecture and pilot plan](ARCHITECTURE.md), [deployment and smoke tests](DEPLOYMENT.md) and [change history](CHANGELOG.md).
+**Production status.** The public evaluator runs on a 2 GB AWS Lightsail instance in Mumbai (`ap-south-1`). Officer policy explanations use Qwen2.5 0.5B Instruct via local Ollama. Live SOAP writes are disabled and remain unverified. See [deployment and smoke tests](DEPLOYMENT.md), [architecture](ARCHITECTURE.md), and [change history](CHANGELOG.md).
 
 ## Feature status
 
@@ -12,7 +12,7 @@ A FastAPI copilot for reviewing synthetic health insurance claims. It extracts e
 | --- | --- |
 | M1 | Discovery assumptions, five-officer pilot, risks, success metrics and India residency plan in ARCHITECTURE.md. |
 | M2 | Async multi-file jobs, SQLite restart recovery, progress and bounded transient retries. Page-level PDF text or Tesseract OCR, classification, extraction, consolidation and source links. |
-| M3 | Deterministic room and proportional limits, item exclusions, 30-day and 24-month waiting periods, treatment exclusions, cataract limits and cost sharing. Optional clause ranking uses local Qwen in development or verified India Bedrock access on Lightsail. |
+| M3 | Deterministic room and proportional limits, item exclusions, 30-day and 24-month waiting periods, treatment exclusions, cataract limits and cost sharing. Production policy explanations use local Qwen with validated clause IDs. |
 | M4 | Cross-claim bill fingerprints, invalid dates, declared total discrepancies, document and core name or age discrepancies. Flags prompt human review. |
 | M5 | Authenticated browser queue, new claim form, source pages, calculations, reasoned decisions and overrides, audit trail and mean turnaround. |
 | M6 | Live sandbox Login and GetPolicy verified. Submission, retries, stable request IDs and status reconciliation tested with mocks. Writes default off. |
@@ -53,7 +53,7 @@ Set `OFFICER_USERS` to a JSON object mapping individual usernames to unique pass
 
 ### Policy evidence
 
-No model installation is required. The workbench displays applicable clauses from the supplied policy PDF and the M7 amendment. The default provider is Bedrock India. Model ranking stays off until the operator verifies both access and credit coverage and supplies a short-lived key. The calculation and verified excerpts remain available on a model outage. An existing native development setup can explicitly opt into its installed local client with `LLM_PROVIDER=ollama`. Neither Compose file requires or starts that client.
+Production uses `qwen2.5:0.5b-instruct` via Ollama. The workbench renders verified excerpts from the supplied policy PDFs and the versioned M7 amendment. Deterministic adjudication and the excerpts remain available during a model outage. Bedrock is retained as a gated option and is inactive in production.
 
 **Ask about this claim** searches only the selected claim's extracted fields and bill items. Try “How much was charged for pharmacy?” or “When was the patient admitted?” Responses show extracted values and source-page links. Officer questions and document values stay out of Bedrock.
 
@@ -81,7 +81,7 @@ Use public HTTP(S) URLs on standard ports with no redirects. Private and mixed D
 
 ## Constrained Linux deployment check
 
-The Lightsail image was tested on local Docker with the deployment limits of 1.5 CPUs, 1,152 MiB RAM, one Tesseract thread and the bill layout recheck enabled. The actual Mumbai VM was not accessed. The offline suite passed 30/30 on Windows and inside this image, including mocked Bedrock calls and the fallback with no credentials. Both evaluator HTTP smoke paths passed locally. The payable smoke used a synthetic PDF and mocked policy lookup.
+The production verification recorded **32/32 regression tests passed**, a **successful public evaluator smoke test**, and a **6.55-second live LLM request** that correctly retrieved **Clause 4.1**. Minimum available host memory during stress testing was **494.1 MiB**. Ollama encountered memory-limit pressure, so host headroom alone does not establish that the model container has spare capacity. The sequential Linux evaluation below used the earlier local image.
 
 The first Linux run matched 12/20 decisions. Tesseract skipped a bill line on CLM005 and inserted a space inside a decimal on CLM013. The deployment now checks a second layout only for undercounted scanned bills and accepts it only when all original rows and fields survive and the total reconciles. The parser also tolerates OCR spacing and rejects malformed age tokens. The adjudication rules and evaluator contract are unchanged.
 
@@ -188,9 +188,9 @@ All amounts are expressed in INR.
 
 On Amazon Linux 2023, transfer the source archive and private policy PDFs, then configure `.env` as described in [the runbook](DEPLOYMENT.md). Docker and Compose are already installed. Validate with `bash deploy/claims.sh config --quiet`, then start with `bash deploy/claims.sh up -d --build --wait --wait-timeout 120 claims`. The service binds to loopback. Keep the named volume on upgrades.
 
-For the existing **2 GB Mumbai Lightsail VM**, follow [DEPLOYMENT.md](DEPLOYMENT.md) and use both Compose files. The production image has no Ollama dependency. It runs one worker with a 1,152 MiB memory limit and 1.5 CPUs. The evaluator bypasses all model calls. Officer chat searches local evidence. Policy ranking can use Claude Haiku 5.5 via the India profile only when access and Marketplace credit coverage have been verified and a short-lived token is present. Otherwise the UI displays the applicable policy clauses directly. Both switches default to zero.
+The Mumbai deployment uses the Ollama Compose override. Ollama shares the claims container's loopback namespace and has no public port. The evaluator bypasses inference. See [DEPLOYMENT.md](DEPLOYMENT.md) for the operating limits and rollback.
 
-The [AWS model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-haiku-5-5.html) identifies Marketplace billing. Do not assume [promotional credits](https://aws.amazon.com/awscredits/) cover this model. Account-specific access, credits and live inference have not been verified. Use synthetic records only, keep polling URLs private and complete both external smoke tests before sharing the live link.
+Bedrock access remains blocked by new-account verification. Use synthetic records for the public demo and keep polling URLs private.
 
 ## Known limitations and interview notes
 
@@ -204,7 +204,7 @@ The [AWS model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-
 
 - The developer integrated local Qwen and supplied-PDF retrieval for policy explanations during the original build.
 - On December 27, OpenAI Codex inspected the existing code, implemented and tested the remaining workflows, compared outcomes against the supplied gold labels and prepared documentation and container files. The gold labels are used only for scoring.
-- Local Qwen was exercised on a synthetic M7 example. After the free-form explanation error, the verified excerpt approach was checked against the supplied policy and amendment. The rules engine owns the numbers. Officers own final decisions.
+- Local Qwen was exercised on a synthetic M7 example. After the free-form explanation error, the verified excerpt approach was checked against the supplied policy and amendment. The rules engine owns the numbers. Officers own final decisions. In production, Qwen2.5 0.5B Instruct selects from retrieved clause IDs. The live check returned Clause 4.1. Codex helped implement the integration and update the documentation.
 
 ## Development Timeline
 

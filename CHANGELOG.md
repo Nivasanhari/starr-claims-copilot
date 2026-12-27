@@ -1,6 +1,14 @@
 # Changelog
 
-## 2026-12-27 - Mumbai Lightsail deployment
+## Mumbai Lightsail production verification
+
+- Enabled Qwen2.5 0.5B Instruct via loopback-only Ollama on the 2 GB AWS Mumbai host. The evaluator remains deterministic and the existing claims volume is retained.
+- Recorded 32/32 passing regression tests and a successful public evaluator smoke test. A live LLM request took 6.55 seconds and correctly retrieved Clause 4.1.
+- Recorded 494.1 MiB minimum available host memory during stress testing and Ollama memory-limit pressure.
+- Bedrock remains inactive pending new-account verification. Live SOAP writes remain unverified and disabled.
+- The synthetic gold set still has six `approve` labels where the rules return `partial` after Clause 5.1 deductions. See [the evaluation details](README.md#evidence-for-all-six-decision-mismatches) and [AI usage log](README.md#ai-usage-log).
+
+## 2026-12-27 - Mumbai Lightsail deployment preparation
 
 - Replaced the cloud Ollama container with an explicitly gated Bedrock India profile. Both Compose paths now use the same lightweight image. Native development defaults to Bedrock with policy-only fallback.
 - Limited container memory, CPU, thread use, previews, OCR and inference concurrency. Added a smaller runtime dependency list and policy-only fallback.
