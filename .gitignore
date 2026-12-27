@@ -21,4 +21,12 @@ runtime/
 *.tmp
 *.pyc
 .aws/
+.bedrock/
+.ssh/
+*.ppk
+*.p12
+*.crt
+id_rsa
+id_ed25519
+*.tar.gz
 smoke-case*.json

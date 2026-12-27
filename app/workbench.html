@@ -118,7 +118,10 @@ async function show(id){
   };
   if(el('explain'))el('explain').onclick=async()=>{
     const target=el('explanation');target.textContent='Reading policy…';
-    try{const a=await request('/'+id+'/explain',{method:'POST'});target.textContent=a.explanation||'Local model unavailable. Check policy wording.'}catch(err){report(err)}
+    try{const a=await request('/'+id+'/explain',{method:'POST'});
+      const label=a.status==='policy_only'?'Policy excerpts · no model used':a.model;
+      target.textContent=a.explanation?label+'\n\n'+a.explanation:'Source unavailable. Check policy wording.'
+    }catch(err){report(err)}
   };
   await refresh();
 }

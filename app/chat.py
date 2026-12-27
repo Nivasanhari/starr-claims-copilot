@@ -1,7 +1,7 @@
 """Extractive officer chat over the selected claim's page evidence."""
 import re
 
-from app.llm import ask_llm
+from app.llm import ask_llm, provider
 
 STOP = set("the was what which where when is are for of and did does do have this that a an in on "
            "how much show me my patient claim document documents tell please".split())
@@ -42,7 +42,8 @@ def answer(detail, question):
     if not ranked:
         return {"answer": "No matching extracted evidence. Check the source pages.", "sources": []}
     method = "Extracted evidence"
-    if len(ranked) > 1:
+    # Free-text officer questions and OCR labels stay on the VM.
+    if provider() == "ollama" and len(ranked) > 1:
         # Rank field labels only. Never pass field values or patient records to the model.
         labels = "\n".join(f"{i} {s['kind']} {s['text'].split(' = ')[0]}" for i, s in enumerate(ranked))
         try:

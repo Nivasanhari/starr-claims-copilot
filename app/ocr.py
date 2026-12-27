@@ -1,14 +1,20 @@
 import os
 import threading
+from collections import Counter
 from pathlib import Path
 
 import pymupdf
 import pytesseract
 from PIL import Image
 
+from app.billing import extract_line_items
+from app.classifier import classify_document
+from app.extractor import extract_claim
+
 if os.getenv("TESSERACT_CMD"):
     pytesseract.pytesseract.tesseract_cmd = os.environ["TESSERACT_CMD"]
 
+# Bound peak memory by sharing a single slot for OCR and officer previews.
 PDF_LOCK = threading.Lock()
 MAX_PIXELS = 20_000_000
 MAX_PAGES = 20
@@ -21,7 +27,29 @@ def check_size(width, height):
 
 def recognize(image):
     check_size(*image.size)
-    return pytesseract.image_to_string(image, timeout=30)
+    text = pytesseract.image_to_string(image, timeout=30)
+    if os.getenv("OCR_RECHECK_BILLS") != "1" or classify_document(text) != "bill":
+        return text
+    # Linux Tesseract can skip a row in an otherwise legible table.
+    original = extract_claim(text)
+    total = original["total_billed"]
+    lines = extract_line_items(text)
+    if not lines or not total or total - sum(row["amount"] for row in lines) <= 1:
+        return text
+    try:
+        retry = pytesseract.image_to_string(image, config="--psm 6", timeout=30)
+    except RuntimeError:
+        return text
+    if classify_document(retry) != "bill" or original != extract_claim(retry):
+        return text
+    expanded = extract_line_items(retry)
+    if round(sum(row["amount"] for row in expanded), 2) != total:
+        return text
+
+    def rows(items):
+        return Counter((i["name"].casefold(), i["amount"]) for i in items)
+
+    return retry if rows(lines) < rows(expanded) else text
 
 
 def extract_pages(file_path):
@@ -42,7 +70,7 @@ def extract_pages(file_path):
                 pages.append(text)
         return pages
     if path.suffix.lower() in {".jpg", ".jpeg", ".png"}:
-        with Image.open(path, formats=["JPEG", "PNG"]) as image:
+        with PDF_LOCK, Image.open(path, formats=["JPEG", "PNG"]) as image:
             return [recognize(image)]
     raise ValueError("Unsupported file type")
 

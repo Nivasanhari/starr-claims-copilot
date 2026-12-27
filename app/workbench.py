@@ -115,7 +115,7 @@ def source(job: str, index: int, page: int):
             check_size(image.rect.width * 2, image.rect.height * 2)
             content = image.get_pixmap(dpi=144).tobytes("png")
     else:
-        with Image.open(path) as image:
+        with PDF_LOCK, Image.open(path) as image:
             check_size(*image.size)
             buffer = io.BytesIO()
             image.convert("RGB").save(buffer, format="PNG")

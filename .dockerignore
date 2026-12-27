@@ -2,7 +2,7 @@
 !app/
 !app/*.py
 !app/workbench.html
-!requirements.txt
+!requirements-runtime.txt
 !Dockerfile
 **/__pycache__/
 **/*.pyc

@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 
 from app.ocr import extract_text
-from app.llm import ask_llm
+from app.llm import ask_llm, provider, ModelUnavailable
 
 
 POLICIES = {
@@ -42,8 +42,8 @@ def policy_clauses(policy, version):
     return clauses
 
 
-def cited_explanation(decision):
-    """Let Qwen select relevant supporting clauses. Display only source text."""
+def cited_explanation(decision, *, rank=True):
+    """Rank applicable policy excerpts when available. Display only source text."""
     clauses = policy_clauses(decision["policy"], decision["rule_version"])
     reasons = [decision["decision_reason"]] + [line["reason"] for line in decision["line_items"]]
     evidence = " ".join(dict.fromkeys(reasons))
@@ -54,20 +54,28 @@ def cited_explanation(decision):
         required.add("7.4")
     if "4.2" in required:
         required.add("4.1")
-    context = "\n".join(f"{key} {text}" for key, text in clauses.items())
-    selected = ask_llm(f"{context}\nCalculation reasons: {evidence}",
-                       "Select the most relevant policy clauses for the calculation. "
-                       "Return only a comma-separated list of clause numbers, including M7 if relevant.")
+    if not required.issubset(clauses):
+        raise ValueError("Source clause unavailable")
+    selected = ""
+    if rank:
+        if provider() == "ollama":
+            prompt = "\n".join(f"{key} {text}" for key, text in clauses.items())
+            prompt += f"\nCalculation reasons: {evidence}"
+        else:
+            # Only allowlisted policy excerpts leave the VM, never claim document text.
+            prompt = "\n".join(f"{key} {clauses[key]}" for key in sorted(required))
+        selected = ask_llm(prompt, "Rank applicable clauses in calculation order. "
+                           "Return only a comma-separated list of clause numbers, including M7 if relevant.")
     keys = re.findall(r"\b(?:[1-7]\.\d|M7)\b", selected)
     # Rank verified citations with the model. Always include the rules actually applied.
     ordered = dict.fromkeys(["M7", *keys, *sorted(required)])
-    if not required.issubset(clauses):
-        raise ValueError("Source clause unavailable")
     return "\n\n".join(f"[{key}] {clauses[key]}" for key in ordered if key in required)
 
 
 def explain_policy(policy, question, version="2026"):
 
+    if provider() != "ollama":
+        raise ModelUnavailable("Free-form policy questions are local only")
     context = retrieve_policy(policy)
     if version == "2027":
         context += "\nM7 amendment: " + M7

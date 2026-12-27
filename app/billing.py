@@ -4,6 +4,7 @@ import re
 def extract_line_items(text):
 
     text = re.sub(r"(?<=\d)[ \t]*,[ \t]*(?=\d)", "", text)
+    text = re.sub(r"(?<=\d)\.[ \t]+(?=\d{2}\b)", ".", text)
     matches = re.findall(
         r"^(.+?)[ \t]+([\d,]+\.\d{2})[ \t:;]*$",
         text,

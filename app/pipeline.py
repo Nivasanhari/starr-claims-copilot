@@ -12,7 +12,7 @@ from app.rules import adjudicate_claim
 from app.policy_version import get_claim_type
 from app.fraud import detect_fraud, get_file_hash, bill_keys, normalize_name
 from app.rag import cited_explanation
-from app.llm import MODEL
+from app.llm import ModelUnavailable, model_name
 
 FIELDS = ("patient_name", "admission_date", "discharge_date", "diagnosis", "total_billed")
 
@@ -119,8 +119,11 @@ def process_documents(files, policy_details=None, *, explain=True, register_bill
 
 def explain_decision(decision):
     try:
-        answer = cited_explanation(decision)
-        return dict(model=MODEL, status="completed", explanation=answer)
+        try:
+            answer = cited_explanation(decision)
+        except ModelUnavailable:
+            return dict(model=None, status="policy_only", explanation=cited_explanation(decision, rank=False))
+        return dict(model=model_name(), status="completed", explanation=answer)
     except Exception:
         return dict(status="unavailable", officer_review_required=True)
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-27 - Mumbai Lightsail deployment
+
+- Replaced the cloud Ollama container with an explicitly gated Bedrock India profile. Both Compose paths now use the same lightweight image. Native development defaults to Bedrock with policy-only fallback.
+- Limited container memory, CPU, thread use, previews, OCR and inference concurrency. Added a smaller runtime dependency list and policy-only fallback.
+- Checked Linux OCR differences on the supplied synthetic claims. Added parsing guards for malformed age tokens, decimal spacing and diagnosis formatting, plus a gated bill layout recheck. Adjudication rules and evaluator response fields are unchanged.
+- Added Amazon Linux 2023 commands for existing Docker and Compose installations, a deployment wrapper, HTTPS validation, model access and credit checks, short-lived token rotation and offline tests.
+- Passed 30 tests on Windows and in the capped Linux image. Bedrock access and billing remain unverified.
+
 ## 2026-12-27 - M7 integration and submission preparation
 
 - Preserved the 2027-01-01 admission cutoff and all five original regression tests.
@@ -8,7 +16,7 @@
 - Exposed claim_type through the gated evaluator. Qwen ranks verified excerpts with M7 included for 2027.
 - Added SOAP policy lookup, clinical and waiting-period rules, page provenance, asynchronous ingestion, cross-claim checks, officer review, local audit and explicit decision reconciliation.
 - Added a reproducible 20-claim evaluation, architecture, environment template and single-worker deployment files.
-- Added officer chat with linked evidence. The final 22-test suite passed on Windows and in the local Docker image.
+- Added officer chat with linked evidence. The earlier 22-test suite passed on Windows and in the local Docker image.
 - Rechecked all six decision differences against bill lines, clause 5.1 and the pack definitions. Added an India-region deployment runbook and an evaluator smoke test.
 
 ## 2026-12-24 - Policy Rules V2 (M7)

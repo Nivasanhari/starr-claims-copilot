@@ -15,9 +15,12 @@ def extract_claim(text):
         patient = re.split(r"\s+(?:Collected|Age|Date)\s*:", patient, flags=re.I)[0].strip(" .:—-")
     diagnosis = extract_field(r"Diagnosis:[ \t]*(.+)", text)
     if diagnosis:
-        diagnosis = re.sub(r"\s*\([A-Z$]\d{2}(?:\.\w+)?\)\s*$", "", diagnosis, flags=re.I)
+        diagnosis = diagnosis.lstrip("‘’' \t")
+        diagnosis = re.sub(r"\s*\([A-Z$][0-9OQ]\d(?:\.\w+)?\)\s*$", "", diagnosis, flags=re.I)
         diagnosis = re.sub(r"^\d\s+(?=[A-Z])", "", diagnosis)
-    age = extract_field(r"\bAge(?:\s*/\s*Sex)?\s*:[ \t]*(\d{1,3})\b", text)
+    # A noisy age/sex token such as "92./" is not a reliable numeric age.
+    # Retain genuine age conflicts across documents, but ignore malformed tokens.
+    age = extract_field(r"\bAge(?:\s*/\s*Sex)?\s*:[ \t]*(\d{1,3})(?!\d|\.[ \t]*/)\b", text)
     money = re.sub(r"(?<=\d)[ \t]*,[ \t]*(?=\d)", "", text)
     total = extract_field(r"^[ \t]*(?:GRAND )?TOTAL(?: AMOUNT)?[ \t:]*(?:INR|Rs\.?|₹)?[ \t]*(\d+(?:\.\d{1,2})?)", money)
     room = extract_field(r"\bRoom:[ \t]*(.+)", money)

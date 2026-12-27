@@ -12,7 +12,7 @@ A FastAPI copilot for reviewing synthetic health insurance claims. It extracts e
 | --- | --- |
 | M1 | Discovery assumptions, five-officer pilot, risks, success metrics and India residency plan in ARCHITECTURE.md. |
 | M2 | Async multi-file jobs, SQLite restart recovery, progress and bounded transient retries. Page-level PDF text or Tesseract OCR, classification, extraction, consolidation and source links. |
-| M3 | Deterministic room and proportional limits, item exclusions, 30-day and 24-month waiting periods, treatment exclusions, cataract limits and cost sharing. Local Qwen ranks supporting policy excerpts on demand. |
+| M3 | Deterministic room and proportional limits, item exclusions, 30-day and 24-month waiting periods, treatment exclusions, cataract limits and cost sharing. Optional clause ranking uses local Qwen in development or verified India Bedrock access on Lightsail. |
 | M4 | Cross-claim bill fingerprints, invalid dates, declared total discrepancies, document and core name or age discrepancies. Flags prompt human review. |
 | M5 | Authenticated browser queue, new claim form, source pages, calculations, reasoned decisions and overrides, audit trail and mean turnaround. |
 | M6 | Live sandbox Login and GetPolicy verified. Submission, retries, stable request IDs and status reconciliation tested with mocks. Writes default off. |
@@ -51,13 +51,11 @@ Visit [the officer queue](http://127.0.0.1:8000/officer), [health](http://127.0.
 
 Set `OFFICER_USERS` to a JSON object mapping individual usernames to unique passwords. Empty configuration denies logins. Use HTTPS and distribute credentials privately. The prototype has a shared authenticated queue. Use `CLAIMS_DIR` to select the persistent data folder, default `runtime/`. Store temporary demos separately from evaluation to avoid cross-run fingerprints. Only enable `ENABLE_SOAP_WRITES=1` with explicit authorisation. An officer must separately choose sync and confirm. Check mismatches before trying again.
 
-### Local explanations
+### Policy evidence
 
-Use the existing Ollama model `qwen3:4b-instruct-2507-q4_K_M`. In another PowerShell window run `ollama list` or start `ollama serve` if needed. On this workstation the verified model was under the profile. If the configured model directory is empty, set `$env:OLLAMA_MODELS = "$env:USERPROFILE\.ollama\models"` in the Ollama terminal before starting it. Keep Ollama private. The API defaults to `http://127.0.0.1:11434`. Set `LOCAL_OLLAMA_URL` for a different local service.
+No model installation is required. The workbench displays applicable clauses from the supplied policy PDF and the M7 amendment. The default provider is Bedrock India. Model ranking stays off until the operator verifies both access and credit coverage and supplies a short-lived key. The calculation and verified excerpts remain available on a model outage. An existing native development setup can explicitly opt into its installed local client with `LLM_PROVIDER=ollama`. Neither Compose file requires or starts that client.
 
-The workbench and adjudication route use model-ranked excerpts from the supplied policy PDF and the M7 amendment. A free-form model test incorrectly exempted day care from non-network co-pay. The decision path now renders verified clause text, requires the applicable references and discards unverified prose. A model outage leaves the calculation available. The standalone policy Q&A helper remains experimental.
-
-**Ask about this claim** searches only the selected claim's extracted fields and bill items. Try “How much was charged for pharmacy?” or “When was the patient admitted?” The local model can rank matches using the question and field labels. Responses show extracted values and source-page links. Keyword search still works without Ollama. Each question stands alone.
+**Ask about this claim** searches only the selected claim's extracted fields and bill items. Try “How much was charged for pharmacy?” or “When was the patient admitted?” Responses show extracted values and source-page links. Officer questions and document values stay out of Bedrock.
 
 ## API and evaluator
 
@@ -81,7 +79,15 @@ The POST returns only `{"status_url":"<absolute URL>"}`. Poll until `ready` or `
 
 Use public HTTP(S) URLs on standard ports with no redirects. Private and mixed DNS answers are rejected. Content is limited to 12 PDF, PNG or JPEG files, 12 MiB per file and 48 MiB total. The test suite exercises the full async contract with real generated PDFs and mocked network boundaries. Public evaluator traffic and hidden claims have not been tested.
 
-## Measured gold evaluation
+## Constrained Linux deployment check
+
+The Lightsail image was tested on local Docker with the deployment limits of 1.5 CPUs, 1,152 MiB RAM, one Tesseract thread and the bill layout recheck enabled. The actual Mumbai VM was not accessed. The offline suite passed 30/30 on Windows and inside this image, including mocked Bedrock calls and the fallback with no credentials. Both evaluator HTTP smoke paths passed locally. The payable smoke used a synthetic PDF and mocked policy lookup.
+
+The first Linux run matched 12/20 decisions. Tesseract skipped a bill line on CLM005 and inserted a space inside a decimal on CLM013. The deployment now checks a second layout only for undercounted scanned bills and accepts it only when all original rows and fields survive and the total reconciles. The parser also tolerates OCR spacing and rejects malformed age tokens. The adjudication rules and evaluator contract are unchanged.
+
+The final 20-case run used fresh OCR and read-only SOAP lookups. It matched 14/20 decisions and 98/100 fields. All 20 payables were within INR 1, with mean absolute error INR 0.1185 and maximum INR 0.57. Mean latency was 6.88 seconds and p95 was 8.49 seconds. The local container's cgroup peak was 440.8 MiB for this sequential scoring run. This excludes concurrent officer traffic, remote document downloads, image builds and model calls. No live Bedrock requests were made. The six decision differences remain the same as on Windows. CLM006 matched the gold amount exactly in Linux.
+
+## Measured gold evaluation on Windows
 
 From a configured shell run `.\.venv\Scripts\python.exe evaluate.py`. Only the offline scorer reads answers. The 27 December run processed **20/20** sequentially using local pack files, fresh Tesseract OCR and live SOAP metadata. All admissions were in 2026. The index has no network value so the runner defaults to network for this set. The 2026 rates ignore that input. The runner uses an isolated set of bill fingerprints.
 
@@ -124,7 +130,7 @@ The three field misses were the inconsistent bill total on CLM008, an OCR discre
 
 ## M7 regression measurements
 
-On December 27 the full suite passed 22/22 on Windows and 22/22 inside the locally built Linux Docker image with networking disabled. Starlette emitted a TestClient dependency deprecation warning. Compose configuration validation passed. A separate HTTPS smoke test downloaded a public sample PDF. The browser script passed a syntax check. Officer workflows were tested through the HTTP API.
+On December 27 the full suite passed 30/30 on Windows and 30/30 inside the locally built Linux Docker image with networking disabled. Starlette emitted a TestClient dependency deprecation warning. Compose configuration validation passed. A separate HTTPS smoke test downloaded a public sample PDF. The browser script passed a syntax check. Officer workflows were tested through the HTTP API.
 
 Run `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. The original five tests remain. The additional cases below ran with admissions on December 31, 2026 and January 1, 2027, holding discharge on January 2. The common bill has INR 20,000 room rent, 60,000 surgery, 10,000 pharmacy and 1,000 gloves. The daily room charge is INR 10,000. Sum insured is INR 500,000.
 
@@ -180,9 +186,11 @@ All amounts are expressed in INR.
 
 ## Deployment preparation
 
-Copy `.env.example` to a private `.env`, set credentials and choose an approved India-based host. Compose binds to loopback. With Docker Desktop, set `LOCAL_OLLAMA_URL=http://host.docker.internal:11434` if a private Ollama service is reachable there. Supply policy PDFs in the read-only mount. Use `docker compose config --quiet` for validation and `docker compose up --build -d` only after authorisation. The image excludes claims, policy PDFs, credentials and local state. Keep one worker and retain the named volume.
+On Amazon Linux 2023, transfer the source archive and private policy PDFs, then configure `.env` as described in [the runbook](DEPLOYMENT.md). Docker and Compose are already installed. Validate with `bash deploy/claims.sh config --quiet`, then start with `bash deploy/claims.sh up -d --build --wait --wait-timeout 120 claims`. The service binds to loopback. Keep the named volume on upgrades.
 
-For the public demo follow [DEPLOYMENT.md](DEPLOYMENT.md). It lists Mumbai pricing, the private Ollama service, the HTTPS proxy and the two smoke tests. Only synthetic traffic is permitted for this demo. Treat polling URLs as secrets. Publish the live URL only after successful external checks and monitor through January 31, 2027.
+For the existing **2 GB Mumbai Lightsail VM**, follow [DEPLOYMENT.md](DEPLOYMENT.md) and use both Compose files. The production image has no Ollama dependency. It runs one worker with a 1,152 MiB memory limit and 1.5 CPUs. The evaluator bypasses all model calls. Officer chat searches local evidence. Policy ranking can use Claude Haiku 5.5 via the India profile only when access and Marketplace credit coverage have been verified and a short-lived token is present. Otherwise the UI displays the applicable policy clauses directly. Both switches default to zero.
+
+The [AWS model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-haiku-5-5.html) identifies Marketplace billing. Do not assume [promotional credits](https://aws.amazon.com/awscredits/) cover this model. Account-specific access, credits and live inference have not been verified. Use synthetic records only, keep polling URLs private and complete both external smoke tests before sharing the live link.
 
 ## Known limitations and interview notes
 

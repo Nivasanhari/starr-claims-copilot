@@ -12,6 +12,10 @@ from app import store
 from app.api import app
 from app.downloads import destination, download, save_document
 from app.fraud import detect_fraud
+from app.extractor import extract_claim
+from app.billing import extract_line_items
+from app.ocr import recognize
+from PIL import Image
 from app.jobs import run_one
 from app.pipeline import process_documents, evaluator_result
 from app.rules import policy_terms
@@ -82,6 +86,24 @@ class TestJobs(unittest.TestCase):
         detail = process_documents([(path, path.name)], policy_terms(META, True), explain=False)
         self.assertEqual(evaluator_result(detail)["decision"], "query")
         self.assertEqual(detail["claim"]["source_pages"]["total_billed"]["page"], 1)
+
+    def test_malformed_age_token(self):
+        self.assertIsNone(extract_claim("Age / Sex: 36./ F.")["age"])
+        self.assertEqual(extract_claim("Age / Sex: 36/F")["age"], 36)
+        self.assertEqual(extract_claim("Age: 36 years")["age"], 36)
+
+    @patch.dict(os.environ, OCR_RECHECK_BILLS="1")
+    @patch("app.ocr.pytesseract.image_to_string")
+    def test_bill_recheck_preserves_evidence(self, ocr):
+        scan = Image.new("RGB", (20, 20))
+        incomplete = "FINAL BILL\nRoom rent 800.00\nTOTAL 1,000.00"
+        full = incomplete.replace("TOTAL", "Pharmacy 200.00\nTOTAL")
+        for candidate in (full, full.replace("800.00", "900.00").replace("200.00", "100.00"),
+                          full.replace("1,000", "1,100"), full.replace("200.00", "100.00")):
+            ocr.side_effect = [incomplete, candidate]
+            self.assertEqual(recognize(scan), full if candidate == full else incomplete)
+        self.assertEqual(extract_line_items("OT charges 1, 500. 00")[0]["amount"], 1500)
+        self.assertEqual(extract_claim("Diagnosis: ‘ Example (BQ2.1)")["diagnosis"], "Example")
 
     def test_fraud_flags(self):
         flags = detect_fraud(dict(admission_date="2027-01-10", discharge_date="2027-01-05", total_billed=100),

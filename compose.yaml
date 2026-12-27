@@ -1,6 +1,8 @@
 services:
   claims:
-    build: .
+    build:
+      context: .
+      target: lightsail
     init: true
     restart: unless-stopped
     ports:
@@ -12,9 +14,7 @@ services:
       SOAP_PASSWORD: ${SOAP_PASSWORD:-}
       ENABLE_SOAP_WRITES: ${ENABLE_SOAP_WRITES:-0}
       OFFICER_USERS: ${OFFICER_USERS:-}
-      LOCAL_OLLAMA_URL: ${LOCAL_OLLAMA_URL:-http://host.docker.internal:11434}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      LLM_PROVIDER: bedrock
     volumes:
       - claims-data:/srv/runtime
       - ./data/policies:/srv/data/policies:ro
